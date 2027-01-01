@@ -6,7 +6,7 @@ const passwordHash=async(password,salt)=>{const key=await crypto.subtle.importKe
 const random=()=>hex(crypto.getRandomValues(new Uint8Array(32)));
 const json=(data,status=200,headers={})=>new Response(JSON.stringify(data),{status,headers:{'content-type':'application/json; charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff',...headers}});
 const fail=(msg,status=400)=>json({error:msg},status);
-const publicUser=u=>({id:u.id,username:u.username,name:u.display_name,avatar:u.avatar,role:u.role});
+const publicUser=u=>({id:u.id,username:u.username,name:u.display_name,avatar:u.avatar,avatarKey:u.avatar_key||null,role:u.role,mustChange:!!u.must_change_password});
 const validUsername=x=>typeof x==='string'&&/^[a-z0-9._-]{3,32}$/.test(x);
 const validPassword=x=>typeof x==='string'&&x.length>=12&&x.length<=128;
 const safeUrl=x=>{try{const u=new URL(x);return u.protocol==='https:'?u.href.slice(0,1500):''}catch{return ''}};
@@ -17,7 +17,7 @@ async function issue(db,user){const token=random();await db.prepare('INSERT INTO
 async function api(req,env,url){const db=env.DB;if(!db)return fail('D1-Binding DB fehlt',503);const method=req.method;const path=url.pathname;const host=url.hostname;
 if(host!=='shopping.mobuwi.party'&&!host.endsWith('.workers.dev')&&host!=='localhost'&&host!=='127.0.0.1')return fail('Nicht gefunden',404);
 if(!['GET','POST','PUT','DELETE'].includes(method))return fail('Methode nicht erlaubt',405);
-if(method!=='GET'){const origin=req.headers.get('origin');if(origin&&new URL(origin).host!==url.host)return fail('Ungültiger Ursprung',403);if(!req.headers.get('content-type')?.startsWith('application/json'))return fail('JSON erforderlich',415)}
+if(method!=='GET'){const origin=req.headers.get('origin');if(origin&&new URL(origin).host!==url.host)return fail('Ungültiger Ursprung',403);if(path!=='/api/avatar'&&!req.headers.get('content-type')?.startsWith('application/json'))return fail('JSON erforderlich',415)}
 if(path==='/api/bootstrap'&&method==='POST'){
 if(!env.BOOTSTRAP_SECRET||env.BOOTSTRAP_SECRET.length<24)return fail('Bootstrap Secret nicht konfiguriert',503);
 const count=await db.prepare('SELECT COUNT(*) AS n FROM users').first();if(count.n)return fail('Bereits eingerichtet',403);
@@ -28,14 +28,106 @@ if(path==='/api/login'&&method==='POST'){
 const body=await readBody(req),username=String(body.username||'').toLowerCase();if(!validUsername(username)||typeof body.password!=='string')return fail('Ungültige Anmeldung',401);
 const attempt=await db.prepare('SELECT * FROM login_attempts WHERE username=?').bind(username).first();if(attempt&&attempt.locked_until>Date.now())return fail('Zu viele Versuche. Bitte später erneut versuchen.',429);
 const user=await db.prepare('SELECT * FROM users WHERE username=?').bind(username).first();const salt=user?.salt||'00000000000000000000000000000000';const hashed=await passwordHash(body.password,salt);
-if(!user||hashed!==user.password_hash){const tries=(attempt?.locked_until&&attempt.locked_until<Date.now()?0:attempt?.attempts||0)+1;await db.prepare('INSERT INTO login_attempts(username,attempts,locked_until) VALUES(?,?,?) ON CONFLICT(username) DO UPDATE SET attempts=excluded.attempts,locked_until=excluded.locked_until').bind(username,tries,tries>=5?Date.now()+15*60000:0).run();return fail('Benutzername oder Passwort falsch',401)}
+if(!user||user.disabled||hashed!==user.password_hash){const tries=(attempt?.locked_until&&attempt.locked_until<Date.now()?0:attempt?.attempts||0)+1;await db.prepare('INSERT INTO login_attempts(username,attempts,locked_until) VALUES(?,?,?) ON CONFLICT(username) DO UPDATE SET attempts=excluded.attempts,locked_until=excluded.locked_until').bind(username,tries,tries>=5?Date.now()+15*60000:0).run();return fail('Benutzername oder Passwort falsch',401)}
 await db.prepare('DELETE FROM login_attempts WHERE username=?').bind(username).run();return json({user:publicUser(user)},200,{'set-cookie':await issue(db,user)})}
-const user=await session(req,db);if(!user)return fail('Bitte anmelden',401);
+const user=await session(req,db);if(!user||user.disabled)return fail('Bitte anmelden',401);
+// MOBUWI_USER_MGMT_V2
+// Additional endpoints for MOBUWI; inserted into the existing authenticated API handler.
+// `db`, `req`, `env`, `url`, `path`, `method`, `user`, `json`, `fail`,
+// `passwordHash`, `random`, `validPassword`, `publicUser`, `readBody`, `digest` are provided by worker/index.js.
+if (path === '/api/password' && method === 'PUT') {
+  const b = await readBody(req);
+  if (!validPassword(b.password)) return fail('Neues Passwort: 12 bis 128 Zeichen erforderlich');
+  if (!user.must_change_password) {
+    if (typeof b.currentPassword !== 'string' || await passwordHash(b.currentPassword, user.salt) !== user.password_hash) return fail('Aktuelles Passwort falsch',403);
+  }
+  const salt = random();
+  await db.prepare('UPDATE users SET salt=?,password_hash=?,must_change_password=0 WHERE id=?').bind(salt,await passwordHash(b.password,salt),user.id).run();
+  // Revoke all other sessions; keep current session so user can proceed.
+  const currentToken = (req.headers.get('cookie')||'').match(/(?:^|;\s*)mbw_session=([a-f0-9]{64})(?:;|$)/)?.[1];
+  if (currentToken) await db.prepare('DELETE FROM sessions WHERE user_id=? AND token_hash<>?').bind(user.id,await digest(currentToken)).run();
+  return json({ok:true});
+}
+if (user.must_change_password && !['/api/logout','/api/me'].includes(path)) return fail('Passwortänderung erforderlich',403);
+if (path === '/api/admin/users' && method === 'GET') {
+  if (user.role !== 'admin') return fail('Nur Administratoren',403);
+  const rows=(await db.prepare('SELECT id,username,display_name,avatar,avatar_key,role,disabled,must_change_password,created_at FROM users ORDER BY created_at').all()).results;
+  return json({users:rows.map(r=>({id:r.id,username:r.username,name:r.display_name,avatar:r.avatar,avatarKey:r.avatar_key,role:r.role,disabled:!!r.disabled,mustChange:!!r.must_change_password,created:r.created_at}))});
+}
+if (path.startsWith('/api/admin/users/') && method === 'PUT') {
+  if (user.role !== 'admin') return fail('Nur Administratoren',403);
+  const id=path.slice('/api/admin/users/'.length);
+  if (!/^[a-z0-9-]{1,80}$/i.test(id)) return fail('Ungültige ID');
+  const target=await db.prepare('SELECT * FROM users WHERE id=?').bind(id).first();
+  if (!target) return fail('Benutzer nicht gefunden',404);
+  const b=await readBody(req);
+  if (b.action==='reset') {
+    if (!validPassword(b.password)) return fail('Temporäres Passwort: 12 bis 128 Zeichen');
+    const salt=random();
+    await db.prepare('UPDATE users SET salt=?,password_hash=?,must_change_password=1 WHERE id=?').bind(salt,await passwordHash(b.password,salt),id).run();
+    await db.prepare('DELETE FROM sessions WHERE user_id=?').bind(id).run();
+    return json({ok:true});
+  }
+  if (b.action==='disable') {
+    if (id===user.id) return fail('Eigenes Administratorkonto kann nicht deaktiviert werden');
+    await db.prepare('UPDATE users SET disabled=? WHERE id=?').bind(b.disabled?1:0,id).run();
+    if (b.disabled) await db.prepare('DELETE FROM sessions WHERE user_id=?').bind(id).run();
+    return json({ok:true});
+  }
+  if (b.action==='rename') {
+    const name=String(b.name||'').trim();
+    if (!name||name.length>70) return fail('Ungültiger Anzeigename');
+    await db.prepare('UPDATE users SET display_name=? WHERE id=?').bind(name,id).run();
+    return json({ok:true});
+  }
+  return fail('Unbekannte Aktion');
+}
+if (path.startsWith('/api/admin/users/') && method === 'DELETE') {
+  if (user.role !== 'admin') return fail('Nur Administratoren',403);
+  const id=path.slice('/api/admin/users/'.length);
+  if (!/^[a-z0-9-]{1,80}$/i.test(id)||id===user.id) return fail('Eigenes Konto kann nicht gelöscht werden');
+  const target=await db.prepare('SELECT avatar_key FROM users WHERE id=?').bind(id).first();
+  if (!target) return fail('Benutzer nicht gefunden',404);
+  await db.prepare('DELETE FROM sessions WHERE user_id=?').bind(id).run();
+  await db.prepare('UPDATE items SET created_by=NULL WHERE created_by=?').bind(id).run();
+  await db.prepare('DELETE FROM users WHERE id=?').bind(id).run();
+  if(target.avatar_key && env.AVATARS) await env.AVATARS.delete(target.avatar_key);
+  return json({ok:true});
+}
+if (path==='/api/avatar' && method==='POST') {
+  if (!env.AVATARS) return fail('R2-Binding AVATARS fehlt',503);
+  const type=(req.headers.get('content-type')||'').split(';')[0].toLowerCase();
+  if (!['image/jpeg','image/png','image/webp'].includes(type)) return fail('Nur JPG, PNG oder WebP erlaubt',415);
+  if (Number(req.headers.get('content-length')||0)>2*1024*1024) return fail('Bild zu gross (max. 2 MB)',413);
+  const bytes=new Uint8Array(await req.arrayBuffer());
+  if (bytes.length<16||bytes.length>2*1024*1024) return fail('Ungültige Bildgrösse',413);
+  const jpg=bytes[0]===255&&bytes[1]===216&&bytes[2]===255;
+  const png=bytes.slice(0,8).every((v,i)=>v===[137,80,78,71,13,10,26,10][i]);
+  const webp=String.fromCharCode(...bytes.slice(0,4))==='RIFF'&&String.fromCharCode(...bytes.slice(8,12))==='WEBP';
+  if (!(type==='image/jpeg'&&jpg||type==='image/png'&&png||type==='image/webp'&&webp)) return fail('Bildformat stimmt nicht mit Datei überein',415);
+  const key=`avatars/${user.id}/${crypto.randomUUID()}`;
+  await env.AVATARS.put(key,bytes,{httpMetadata:{contentType:type}});
+  const previous=await db.prepare('SELECT avatar_key FROM users WHERE id=?').bind(user.id).first();
+  await db.prepare('UPDATE users SET avatar_key=? WHERE id=?').bind(key,user.id).run();
+  if(previous?.avatar_key) await env.AVATARS.delete(previous.avatar_key);
+  return json({ok:true});
+}
+if (path.startsWith('/api/avatar/') && method==='GET') {
+  if(!env.AVATARS) return fail('R2-Binding AVATARS fehlt',503);
+  const id=path.slice('/api/avatar/'.length);
+  if(!/^[a-z0-9-]{1,80}$/i.test(id)) return fail('Ungültige ID');
+  const target=await db.prepare('SELECT avatar_key FROM users WHERE id=?').bind(id).first();
+  if(!target?.avatar_key) return fail('Kein Profilbild',404);
+  const object=await env.AVATARS.get(target.avatar_key);
+  if(!object)return fail('Bild nicht gefunden',404);
+  return new Response(object.body,{headers:{'content-type':object.httpMetadata?.contentType||'application/octet-stream','cache-control':'private, no-store','x-content-type-options':'nosniff'}});
+}
+
 if(path==='/api/me'&&method==='GET')return json({user:publicUser(user)});
 if(path==='/api/logout'&&method==='POST'){const match=(req.headers.get('cookie')||'').match(/mbw_session=([a-f0-9]{64})/);if(match)await db.prepare('DELETE FROM sessions WHERE token_hash=?').bind(await digest(match[1])).run();return json({ok:true},200,{'set-cookie':cookie('',0)})}
 if(path==='/api/users'&&method==='GET')return json({users:(await db.prepare('SELECT id,username,display_name,avatar,role FROM users ORDER BY created_at').all()).results.map(publicUser)});
 if(path==='/api/users'&&method==='POST'){
-if(user.role!=='admin')return fail('Nur Administratoren',403);const b=await readBody(req),username=String(b.username||'').toLowerCase(),name=String(b.name||'').trim();if(!validUsername(username)||!validPassword(b.password)||!name||name.length>70)return fail('Benutzername (3-32), Name und Passwort (mind. 12 Zeichen) erforderlich');const salt=random(),id=crypto.randomUUID();try{await db.prepare('INSERT INTO users(id,username,display_name,avatar,role,salt,password_hash,created_at) VALUES(?,?,?,?,?,?,?,?)').bind(id,username,name,String(b.avatar||'🏡').slice(0,12),'member',salt,await passwordHash(b.password,salt),Date.now()).run();return json({ok:true},201)}catch{return fail('Benutzername bereits vergeben')}}
+if(user.role!=='admin')return fail('Nur Administratoren',403);const b=await readBody(req),username=String(b.username||'').toLowerCase(),name=String(b.name||'').trim();if(!validUsername(username)||!validPassword(b.password)||!name||name.length>70)return fail('Benutzername (3-32), Name und Passwort (mind. 12 Zeichen) erforderlich');const salt=random(),id=crypto.randomUUID();try{await db.prepare('INSERT INTO users(id,username,display_name,avatar,role,salt,password_hash,created_at) VALUES(?,?,?,?,?,?,?,?)').bind(id,username,name,String(b.avatar||'🏡').slice(0,12),'member',salt,await passwordHash(b.password,salt),Date.now()).run();await db.prepare('UPDATE users SET must_change_password=1 WHERE id=?').bind(id).run();return json({ok:true},201)}catch{return fail('Benutzername bereits vergeben')}}
 if(path==='/api/profile'&&method==='PUT'){const b=await readBody(req);const name=String(b.name||'').trim(),avatar=String(b.avatar||'🏡').slice(0,12);if(!name||name.length>70)return fail('Ungültiger Name');await db.prepare('UPDATE users SET display_name=?,avatar=? WHERE id=?').bind(name,avatar,user.id).run();return json({ok:true})}
 if(path==='/api/shops'&&method==='GET'){const rows=(await db.prepare('SELECT name FROM shops ORDER BY created').all()).results.map(r=>r.name);return json({shops:[...new Set([...defaults,...rows])]})}
 if(path==='/api/shops'&&method==='POST'){const b=await readBody(req),name=String(b.name||'').trim().slice(0,40);if(!name)return fail('Ladenname fehlt');await db.prepare('INSERT OR IGNORE INTO shops(name,created) VALUES(?,?)').bind(name,Date.now()).run();return json({ok:true},201)}
