@@ -82,3 +82,9 @@ Lokal wird standardmässig der Hub angezeigt, weil `localhost` nicht zu den Shop
 - Die Daten beider Apps werden derzeit **nur im jeweiligen Browser** gespeichert, nicht geräteübergreifend synchronisiert.
 - Händlerpreise und Produktbilder werden nicht automatisch übernommen; die Produktsuche öffnet nur eine Websuche.
 - Ohne zusätzliche Zugriffskontrolle sind die Apps öffentlich erreichbar.
+
+## Korrektur bei ERR_TOO_MANY_REDIRECTS
+
+In der ursprünglichen Worker-Datei wurde `/hub/index.html` angefordert. Cloudflare normalisiert das auf `/hub/`; dadurch konnte eine Redirect-Schleife entstehen. Diese Version fragt stattdessen den kanonischen Pfad `/hub/` bzw. `/shopping/` an. Nach dem Austausch erneut deployen.
+
+Bei `DNS_PROBE_FINISHED_NXDOMAIN` muss `shopping.mobuwi.party` im Cloudflare Worker als **Custom Domain** hinzugefügt werden. Cloudflare erzeugt dann normalerweise den DNS-Eintrag.

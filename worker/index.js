@@ -13,7 +13,7 @@ export default {
     // Allow only assets in the chosen application's directory.
     let path = url.pathname;
     if (path.startsWith(prefix + '/')) path = path.slice(prefix.length);
-    if (path === '/') path = '/index.html';
+    if (path === '/') path = '/';
     if (path.includes('..') || path.includes('\\')) return new Response('Bad request', {status: 400});
     const assetUrl = new URL(request.url);
     assetUrl.pathname = prefix + path;
@@ -21,7 +21,7 @@ export default {
     if (response.status !== 404) return response;
     // SPA fallback only for HTML navigation, not missing JS/CSS/images.
     if (request.method === 'GET' && (request.headers.get('accept') || '').includes('text/html') && !path.includes('.')) {
-      assetUrl.pathname = prefix + '/index.html';
+      assetUrl.pathname = prefix + '/';
       return env.ASSETS.fetch(new Request(assetUrl, request));
     }
     return response;
