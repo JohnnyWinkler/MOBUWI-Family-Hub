@@ -123,7 +123,46 @@ if (path.startsWith('/api/avatar/') && method==='GET') {
   return new Response(object.body,{headers:{'content-type':object.httpMetadata?.contentType||'application/octet-stream','cache-control':'private, no-store','x-content-type-options':'nosniff'}});
 }
 
-if(path==='/api/me'&&method==='GET')return json({user:publicUser(user)});
+  // MOBUWI_SHOPPING_V3: All endpoints below run AFTER the existing session check.
+  if(path==='/api/shopping/assignments'&&method==='GET'){
+    const rows=(await db.prepare('SELECT item_id AS itemId,user_id AS userId FROM shopping_assignments').all()).results;
+    return json({assignments:rows});
+  }
+  if(path==='/api/shopping/assign'&&method==='POST'){
+    const b=await readBody(req);
+    if(typeof b.itemId!=='string'||!(/^[a-zA-Z0-9-]{1,80}$/).test(b.itemId))return fail('Ungültiges Produkt');
+    const item=await db.prepare('SELECT id,name FROM items WHERE id=?').bind(b.itemId).first();
+    if(!item)return fail('Produkt nicht gefunden',404);
+    const uid=b.userId==null||b.userId===''?null:String(b.userId);
+    let assignedName='niemandem';
+    if(uid){const target=await db.prepare('SELECT id,display_name,disabled FROM users WHERE id=?').bind(uid).first();
+      if(!target||target.disabled)return fail('Bewohner nicht verfügbar',404);assignedName=target.display_name;}
+    await db.prepare('INSERT INTO shopping_assignments(item_id,user_id,assigned_by,updated_at) VALUES(?,?,?,?) ON CONFLICT(item_id) DO UPDATE SET user_id=excluded.user_id,assigned_by=excluded.assigned_by,updated_at=excluded.updated_at').bind(item.id,uid,user.id,Date.now()).run();
+    await db.prepare('INSERT INTO shopping_events(id,actor_id,item_id,message,created_at) VALUES(?,?,?,?,?)').bind(crypto.randomUUID(),user.id,item.id,`${user.display_name} hat ${item.name} ${uid?'an '+assignedName+' zugewiesen':'freigegeben'}.`,Date.now()).run();
+    return json({ok:true});
+  }
+  if(path==='/api/shopping/events'&&method==='GET'){
+    const rows=(await db.prepare('SELECT id,actor_id AS actorId,message,created_at AS createdAt FROM shopping_events ORDER BY created_at DESC LIMIT 100').all()).results;
+    return json({events:rows});
+  }
+  if(path==='/api/catalog/search'&&method==='GET'){
+    const q=String(url.searchParams.get('q')||'').trim().slice(0,80);
+    if(q.length<2)return json({products:[],source:'saved-prices'});
+    const pattern='%'+q.replace(/[\\%_]/g,'\\$&')+'%';
+    const rows=(await db.prepare(`SELECT p.item_name AS name,p.shop,p.unit,p.price,p.image,p.url,p.recorded_at AS fetchedAt
+      FROM shopping_prices p JOIN (SELECT item_name,shop,MAX(recorded_at) AS latest FROM shopping_prices GROUP BY item_name,shop) x
+      ON p.item_name=x.item_name AND p.shop=x.shop AND p.recorded_at=x.latest
+      WHERE p.item_name LIKE ? ESCAPE '\\' ORDER BY p.item_name,p.price LIMIT 100`).bind(pattern).all()).results;
+    return json({products:rows,source:'saved-prices',notice:'Gespeicherte Preise, keine Live-Händlerpreise'});
+  }
+  if(path==='/api/shopping/stats'&&method==='GET'){
+    const since=Date.now()-90*86400000;
+    const shops=(await db.prepare('SELECT shop,COUNT(*) AS entries,SUM(price) AS total FROM shopping_prices WHERE recorded_at>=? GROUP BY shop ORDER BY total DESC').bind(since).all()).results;
+    const days=(await db.prepare(`SELECT strftime('%Y-%m',recorded_at/1000,'unixepoch') AS month,COUNT(*) AS entries,SUM(price) AS total FROM shopping_prices WHERE recorded_at>=? GROUP BY month ORDER BY month DESC`).bind(since).all()).results;
+    return json({shops,months:days,source:'recorded-item-prices',notice:'Erfasste Einzelpreise, keine Kassenausgaben'});
+  }
+
+  if(path==='/api/me'&&method==='GET')return json({user:publicUser(user)});
 if(path==='/api/logout'&&method==='POST'){const match=(req.headers.get('cookie')||'').match(/mbw_session=([a-f0-9]{64})/);if(match)await db.prepare('DELETE FROM sessions WHERE token_hash=?').bind(await digest(match[1])).run();return json({ok:true},200,{'set-cookie':cookie('',0)})}
 if(path==='/api/users'&&method==='GET')return json({users:(await db.prepare('SELECT id,username,display_name,avatar,role FROM users ORDER BY created_at').all()).results.map(publicUser)});
 if(path==='/api/users'&&method==='POST'){
@@ -133,11 +172,21 @@ if(path==='/api/shops'&&method==='GET'){const rows=(await db.prepare('SELECT nam
 if(path==='/api/shops'&&method==='POST'){const b=await readBody(req),name=String(b.name||'').trim().slice(0,40);if(!name)return fail('Ladenname fehlt');await db.prepare('INSERT OR IGNORE INTO shops(name,created) VALUES(?,?)').bind(name,Date.now()).run();return json({ok:true},201)}
 if(path==='/api/items'&&method==='GET'){const rows=(await db.prepare('SELECT * FROM items ORDER BY done ASC,created DESC LIMIT 2000').all()).results;return json({items:rows.map(r=>({...r,done:!!r.done,price:r.price===null?'':r.price}))})}
 if(path==='/api/items'&&method==='POST'||path.startsWith('/api/items/')&&['PUT','DELETE'].includes(method)){
-const id=path==='/api/items'?crypto.randomUUID():path.slice('/api/items/'.length);if(!/^[a-zA-Z0-9-]{1,80}$/.test(id))return fail('Ungültige ID');if(method==='DELETE'){await db.prepare('DELETE FROM items WHERE id=?').bind(id).run();return json({ok:true})}
+const id=path==='/api/items'?crypto.randomUUID():path.slice('/api/items/'.length);if(!/^[a-zA-Z0-9-]{1,80}$/.test(id))return fail('Ungültige ID');if(method==='DELETE'){
+    const old=await db.prepare('SELECT name FROM items WHERE id=?').bind(id).first();
+    await db.prepare('DELETE FROM shopping_assignments WHERE item_id=?').bind(id).run();
+    await db.prepare('DELETE FROM items WHERE id=?').bind(id).run();
+    if(old)await db.prepare('INSERT INTO shopping_events(id,actor_id,item_id,message,created_at) VALUES(?,?,?,?,?)').bind(crypto.randomUUID(),user.id,null,`${user.display_name} hat ${old.name} gelöscht.`,Date.now()).run();
+    return json({ok:true})}
 const b=await readBody(req);const name=String(b.name||'').trim().slice(0,150),shop=String(b.shop||'Andere').slice(0,40),unit=String(b.unit||'Stk.').slice(0,30),quantity=Number(b.quantity),price=b.price===''||b.price===null||b.price===undefined?null:Number(b.price),note=String(b.note||'').slice(0,200),image=safeUrl(b.image),link=safeUrl(b.url),done=b.done?1:0;
 if(!name||!shop||!Number.isFinite(quantity)||quantity<=0||quantity>9999||price!==null&&(!Number.isFinite(price)||price<0||price>100000))return fail('Ungültige Produktdaten');
-if(method==='POST'){await db.prepare('INSERT INTO items(id,name,shop,quantity,unit,price,image,url,note,done,created,updated,created_by) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)').bind(id,name,shop,quantity,unit,price,image,link,note,done,Date.now(),Date.now(),user.id).run();return json({id},201)}
-await db.prepare('UPDATE items SET name=?,shop=?,quantity=?,unit=?,price=?,image=?,url=?,note=?,done=?,updated=? WHERE id=?').bind(name,shop,quantity,unit,price,image,link,note,done,Date.now(),id).run();return json({ok:true})}
+if(method==='POST'){await db.prepare('INSERT INTO items(id,name,shop,quantity,unit,price,image,url,note,done,created,updated,created_by) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)').bind(id,name,shop,quantity,unit,price,image,link,note,done,Date.now(),Date.now(),user.id).run();await db.prepare('INSERT INTO shopping_events(id,actor_id,item_id,message,created_at) VALUES(?,?,?,?,?)').bind(crypto.randomUUID(),user.id,id,`${user.display_name} hat ${name} hinzugefügt.`,Date.now()).run();
+  if(price!==null)await db.prepare('INSERT INTO shopping_prices(id,item_name,shop,unit,price,image,url,recorded_at,recorded_by) VALUES(?,?,?,?,?,?,?,?,?)').bind(crypto.randomUUID(),name,shop,unit,price,image,link,Date.now(),user.id).run();
+  return json({id},201)}
+await db.prepare('UPDATE items SET name=?,shop=?,quantity=?,unit=?,price=?,image=?,url=?,note=?,done=?,updated=? WHERE id=?').bind(name,shop,quantity,unit,price,image,link,note,done,Date.now(),id).run();
+  await db.prepare('INSERT INTO shopping_events(id,actor_id,item_id,message,created_at) VALUES(?,?,?,?,?)').bind(crypto.randomUUID(),user.id,id,`${user.display_name} hat ${name} aktualisiert${done?' (erledigt)':''}.`,Date.now()).run();
+  if(price!==null)await db.prepare('INSERT INTO shopping_prices(id,item_name,shop,unit,price,image,url,recorded_at,recorded_by) VALUES(?,?,?,?,?,?,?,?,?)').bind(crypto.randomUUID(),name,shop,unit,price,image,link,Date.now(),user.id).run();
+  return json({ok:true})}
 return fail('Nicht gefunden',404)}
 const domains=new Map([['mobuwi.party','hub'],['www.mobuwi.party','hub'],['shopping.mobuwi.party','shopping']]);
 export default{async fetch(request,env){try{const url=new URL(request.url);if(url.pathname.startsWith('/api/'))return await api(request,env,url);const app=domains.get(url.hostname)||'hub';const prefix=`/${app}`;let path=url.pathname;if(path.startsWith(prefix+'/'))path=path.slice(prefix.length);if(path.includes('..')||path.includes('\\'))return new Response('Bad request',{status:400});const assetUrl=new URL(request.url);assetUrl.pathname=prefix+(path==='/'?'/':path);let response=await env.ASSETS.fetch(new Request(assetUrl,request));if(response.status===404&&request.method==='GET'&&(request.headers.get('accept')||'').includes('text/html')&&!path.includes('.')){assetUrl.pathname=prefix+'/';response=await env.ASSETS.fetch(new Request(assetUrl,request))}return response}catch(e){console.error(e);return fail('Serverfehler',500)}}};

@@ -1,95 +1,59 @@
-# MOBUWI Family Hub – Benutzerverwaltung v2
+# MOBUWI Shopping v3: Installationspaket
 
-Erweiterung für dein **bestehendes** GitHub-Repository `MOBUWI-Family-Hub` und **denselben** Cloudflare Worker `mobuwi-family-hub`. Kein zweiter Worker.
+Dieses Paket basiert auf deinen hochgeladenen `worker/index.js`, `0001_init.sql` und `0002_user_management.sql` sowie der zuvor hochgeladenen `main.jsx`. Es erweitert **denselben Worker und dieselbe D1-Datenbank**. Kein zweites Repository.
 
-## Funktionen
-- Übersichtliche Benutzerliste mit Suche, Rollen- und Kontostatus
-- Benutzer hinzufügen, umbenennen, sperren/entsperren, löschen
-- Admin kann ein temporäres Passwort vergeben; aktive Sitzungen werden dabei ungültig
-- Neue Benutzer müssen beim ersten Login ihr Passwort ändern
-- Eigene Profilbilder (JPG, PNG, WebP bis 2 MB) werden privat in Cloudflare R2 gespeichert
-- Persönliches Profil mit Anzeigename, Emoji, Bild und optionalem Passwortwechsel
-- Bestehende D1-Einkaufslisten und Family-Hub-Routing bleiben erhalten
+## Was funktioniert nach erfolgreicher Installation?
+- **Einkaufsmodus:** pro Laden filtern, grosse Abhakflächen, Fortschritt; Änderungen über die vorhandene D1-API.
+- **Wer kauft was:** Zuweisungen an bestehende Bewohner; in D1 gespeichert.
+- **Aktivitäten:** In-App-Feed über erstellte, aktualisierte, gelöschte und zugewiesene Produkte. Kein Web-Push bei geschlossener App.
+- **Statistiken:** Listenwerte nach Laden und aufgezeichnete Einzelpreise nach Monat. Nicht mit tatsächlich bezahlten Beträgen verwechseln.
+- **Produktsuche und Preisvergleich:** Suche über *selbst erfasste* Produktpreise; Vergleiche nach Laden. Es sind keine Live-Preise der Händler, und die Liste enthält erst nach neuen Produktänderungen Einträge. Echte Händler-APIs müssen später zusätzlich angebunden werden.
 
-## 1. Vorher sichern
+## Wichtige Sicherheitsmassnahmen
+1. Zuerst einen funktionierenden Git-Commit/Branch sichern.
+2. Datenbank sichern, z.B. im Repository-Root nach `npx wrangler login`:
 
-Repository committen oder lokal sichern. D1-Datenbank vor Schemaänderungen sichern. **Keine bestehende D1-Datenbank löschen.**
-
-## 2. Cloudflare R2 erstellen
-
-```bash
-npx wrangler r2 bucket create mobuwi-avatars
+```powershell
+npx wrangler d1 export mobuwi-db --remote --output mobuwi-backup.sql
 ```
 
-In der **bestehenden** `wrangler.jsonc` auf oberster Ebene ergänzen (bestehende `assets`, `main`, `d1_databases`, `name` behalten):
+   Backup-Datei nicht auf GitHub hochladen, da sie Benutzerdaten enthält.
+3. Das Skript schreibt `.bak`-Kopien von `worker/index.js` und `apps/shopping/src/main.jsx`. `.bak`-Dateien nicht auf GitHub hochladen.
 
-```json
-"r2_buckets": [
-  { "binding": "AVATARS", "bucket_name": "mobuwi-avatars" }
-]
+## Installation
+1. ZIP entpacken, den gesamten Inhalt des Ordners `MOBUWI-Shopping-v3` in den **Root** deines lokalen Repositories kopieren.
+2. PowerShell im Repository-Root öffnen:
+
+```powershell
+python apply_shopping_v3.py
 ```
 
-Kommas zwischen JSON-Feldern beachten. **Bucket nicht öffentlich machen.** Profilbilder werden nur nach Anmeldung über den Worker ausgeliefert.
+   Bei fehlendem Python: `py apply_shopping_v3.py`.
+   Das Skript prüft die erwarteten Code-Stellen und bricht bei Abweichungen ab.
+3. **Datenbankmigration vor Deployment ausführen:**
 
-## 3. Bestehende D1-Datenbank erweitern
-
-Diese Datei in das Repository-Root kopieren: `migrations/0002_user_management.sql`.
-
-Dann **einmalig** ausführen:
-
-```bash
-npx wrangler d1 execute mobuwi-db --remote --file=./migrations/0002_user_management.sql
+```powershell
+npx wrangler d1 execute mobuwi-db --remote --file=./migrations/0003_shopping_v3.sql
 ```
 
-Nicht mehrfach ausführen: SQLite `ALTER TABLE ADD COLUMN` meldet sonst doppelte Spalten.
+4. Code lokal prüfen:
 
-## 4. Code aktualisieren
-
-Den Inhalt dieses Pakets lokal bereitstellen. Im Terminal in das **Root** deines bestehenden Repositories wechseln und den Pfad zum Patch-Skript verwenden:
-
-```bash
-python /PFAD/ZUM/MOBUWI-User-Management-Update/apply_update.py
-```
-
-Das Skript erwartet die vorher erstellte Login-D1-Version und sichert die beiden geänderten Dateien als `*.before-user-management`. Es ergänzt:
-
-- `worker/index.js`
-- `apps/shopping/src/main.jsx`
-- `apps/shopping/src/Management.jsx`
-- `apps/shopping/src/management.css`
-- `migrations/0002_user_management.sql`
-
-Alternativ das Paket in das Repository-Root kopieren und ausführen:
-
-```bash
-python MOBUWI-User-Management-Update/apply_update.py
-```
-
-**Achtung:** Den Patch nicht zweimal ausführen. Bei abweichendem Code bricht er ohne Änderungen ab.
-
-## 5. Testen und deployen
-
-```bash
-npm install
+```powershell
+node --check worker/index.js
 npm run build
+```
+
+5. Erst nach erfolgreichem Build die geänderten Dateien committen und deployen:
+
+```powershell
 npx wrangler deploy
 ```
 
-Oder Änderungen committen und über GitHub/Cloudflare Workers Builds deployen. Der Worker-Name bleibt `mobuwi-family-hub`. Beide Domains bleiben am selben Worker.
+6. Shopping im Browser testen, idealerweise zuerst mit einem Testprodukt und einem zweiten Benutzerkonto.
 
-**Empfohlene Tests:**
-1. Als Admin einloggen, Benutzerliste öffnen.
-2. Neuen Testbenutzer mit temporärem Passwort anlegen.
-3. Testbenutzer auf anderem Gerät anmelden, Passwortwechsel erzwingen.
-4. Mit neuem Passwort anmelden, altes Passwort muss abgewiesen werden.
-5. JPG-Profilbild hochladen, auf anderem Gerät anzeigen.
-6. Admin-Reset, Sperren/Entsperren und Löschung mit Testkonto prüfen.
-7. Einkaufslisten-Synchronisation und Family-Hub-Startseite prüfen.
-
-## Grenzen
-
-- Der Passwort-Reset ist ein **Admin-Reset mit temporärem Passwort**, kein E-Mail-Reset.
-- Admin muss das temporäre Passwort auf sicherem Weg übermitteln.
-- R2-Uploads werden serverseitig auf Dateityp und 2 MB geprüft; für höhere Sicherheitsanforderungen sollten Bilder zusätzlich dekodiert und neu encodiert sowie die Authentifizierung professionell geprüft werden.
-- Die Anwendung verwendet weiterhin PBKDF2 mit dem im bestehenden Worker eingestellten, funktionierenden Iterationswert (100'000). Nicht wieder auf 210'000 ändern.
-- Keine Produktionsfreigabe ohne Test der echten Cloudflare-Laufzeit und der Datenbankmigration.
+## Bekannte Grenzen
+- Noch keine automatische Händler-Produktdatenanbindung, daher keine verifizierten Live-Preise oder automatischen Produktbilder.
+- Noch keine Smartphone-Push-Benachrichtigungen. Für Push sind Service Worker, Abonnements und VAPID nötig.
+- Produktpreis-Historie wird bei jedem Speichern eines Artikels mit Preis ergänzt, auch wenn sich der Preis nicht geändert hat. Monatsstatistik zählt also **Preisaufzeichnungen**, nicht Einkäufe.
+- Für einen echten Preisvergleich müssen Produkte hinsichtlich Marke, Packungsgrösse und Einheit identisch sein. Die aktuelle Suche vergleicht nur gleich/ähnlich benannte Artikel; bitte selbst prüfen.
+- Das Paket wurde nicht in deinem Cloudflare-Account ausgeführt und ist nicht live getestet.
