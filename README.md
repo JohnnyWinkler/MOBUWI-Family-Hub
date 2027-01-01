@@ -1,63 +1,22 @@
-# MOBUWI Food - Integration in den bestehenden einen Worker
+# MOBUWI Food: Bestand mit + / - ändern
 
-**Kein zweiter Worker, kein neues GitHub-Repository.** Nutzt die bestehende D1-Datenbank und dieselben Benutzerkonten. Auf `food.mobuwi.party` ist eine separate Anmeldung mit denselben Zugangsdaten erforderlich, weil Cookies hostgebunden sind.
+Die Buttons verändern den Bestand um **1 Einheit pro Klick**. Der Bestand wird nicht negativ. Die bestehende Food-API speichert Änderungen in D1, andere Bewohner sehen sie beim nächsten Nachladen.
 
-## Enthaltene Funktionen
-- Gemeinsam synchronisiertes Lebensmittel-Inventar (D1, automatisches Nachladen alle 10 Sekunden)
-- Mengen, Einheiten, Lagerorte, Ablaufdaten, Mindestbestand, Notizen
-- Übersicht und Kennzeichnung für bald ablaufende und abgelaufene Lebensmittel
-- Erstellen, Bearbeiten, Löschen, Suche, Filter
-- Button **Auf Einkaufsliste setzen**: legt das Produkt im vorhandenen Shopping-Backend an, standardmässig bei Migros; vermeidet exakte offene Dubletten gleichen Namens und Ladens
-- Login mit vorhandenen MOBUWI-Benutzern; erzwungener Passwortwechsel wird im Shopping erledigt
-
-## Noch nicht enthalten
-- Barcode-Kamera-Scanner, automatische Rezepte, Push-Nachrichten, automatisch erkannte Produktbilder und Händlerpreise. Diese sind für spätere Versionen vorgesehen.
-- Automatisches Zurückbuchen von Einkäufen aus Shopping ins Inventar.
-
-## Installation
-1. Vorher einen funktionierenden Git-Stand sichern.
-2. ZIP entpacken, den **Inhalt** des Ordners `MOBUWI-Food` in den Root deines bestehenden Repositories kopieren.
-3. PowerShell im Repository-Root öffnen und ausführen:
+1. Projektstand sichern.
+2. `apply_stock_buttons.py` in den Hauptordner von `MOBUWI-Family-Hub` kopieren.
+3. PowerShell im Hauptordner:
 
 ```powershell
-python apply_food.py
-```
-
-4. D1-Datenbank **vor der Migration sichern**:
-
-```powershell
-npx wrangler login
-npx wrangler d1 export mobuwi-db --remote --output mobuwi-backup.sql
-```
-
-   Backup-Datei niemals ins GitHub-Repository hochladen. Sie enthält möglicherweise persönliche Daten.
-5. Tabellen anlegen:
-
-```powershell
-npx wrangler d1 execute mobuwi-db --remote --file=./migrations/0004_food.sql
-```
-
-6. Syntax und Build prüfen:
-
-```powershell
-node --check worker/index.js
-node --check scripts/build-all.mjs
+python apply_stock_buttons.py
 npm run build
 ```
 
-   Prüfe, ob `dist/hub`, `dist/shopping` und `dist/food` vorhanden sind.
-7. Erst dann deployen:
+4. Wenn der Build erfolgreich ist, deployen:
 
 ```powershell
 npx wrangler deploy
 ```
 
-8. Im Cloudflare-Dashboard unter dem **bestehenden** Worker `mobuwi-family-hub` → **Settings → Domains & Routes** die Custom Domain `food.mobuwi.party` hinzufügen. DNS sollte von Cloudflare angelegt werden, wenn die Zone dort verwaltet wird.
-9. `food.mobuwi.party` aufrufen und mit bestehendem Benutzerkonto anmelden.
+5. `food.mobuwi.party` neu laden und auf einer Lebensmittelkarte + / - testen.
 
-## Hinweise
-- Das Installationsskript ändert nur `worker/index.js` und `scripts/build-all.mjs` und legt davon `.bak`-Kopien an. Diese Backup-Dateien nicht committen.
-- Vorhandene Shopping- und Hub-Dateien bleiben unverändert.
-- `0004_food.sql` fügt nur eine neue Tabelle mit Indizes hinzu.
-- Die neue Anwendung wurde syntaktisch vorbereitet, aber noch nicht in deinem Cloudflare-Konto getestet.
-- Wenn das Skript wegen abweichendem Worker-Code abbricht, **nicht blind manuell ersetzen**.
+**Wichtig:** Keine neue Datenbankmigration nötig. Der bestehende Worker muss die Food-API bereits unterstützen. Die Änderung betrifft nur `apps/food/src/main.jsx` und `apps/food/src/style.css`. Das Skript erstellt Sicherungskopien. Diese nicht auf GitHub hochladen. Bei abweichendem Code bricht das Skript ab.
