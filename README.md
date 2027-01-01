@@ -1,59 +1,63 @@
-# MOBUWI Shopping v3: Installationspaket
+# MOBUWI Food - Integration in den bestehenden einen Worker
 
-Dieses Paket basiert auf deinen hochgeladenen `worker/index.js`, `0001_init.sql` und `0002_user_management.sql` sowie der zuvor hochgeladenen `main.jsx`. Es erweitert **denselben Worker und dieselbe D1-Datenbank**. Kein zweites Repository.
+**Kein zweiter Worker, kein neues GitHub-Repository.** Nutzt die bestehende D1-Datenbank und dieselben Benutzerkonten. Auf `food.mobuwi.party` ist eine separate Anmeldung mit denselben Zugangsdaten erforderlich, weil Cookies hostgebunden sind.
 
-## Was funktioniert nach erfolgreicher Installation?
-- **Einkaufsmodus:** pro Laden filtern, grosse Abhakflächen, Fortschritt; Änderungen über die vorhandene D1-API.
-- **Wer kauft was:** Zuweisungen an bestehende Bewohner; in D1 gespeichert.
-- **Aktivitäten:** In-App-Feed über erstellte, aktualisierte, gelöschte und zugewiesene Produkte. Kein Web-Push bei geschlossener App.
-- **Statistiken:** Listenwerte nach Laden und aufgezeichnete Einzelpreise nach Monat. Nicht mit tatsächlich bezahlten Beträgen verwechseln.
-- **Produktsuche und Preisvergleich:** Suche über *selbst erfasste* Produktpreise; Vergleiche nach Laden. Es sind keine Live-Preise der Händler, und die Liste enthält erst nach neuen Produktänderungen Einträge. Echte Händler-APIs müssen später zusätzlich angebunden werden.
+## Enthaltene Funktionen
+- Gemeinsam synchronisiertes Lebensmittel-Inventar (D1, automatisches Nachladen alle 10 Sekunden)
+- Mengen, Einheiten, Lagerorte, Ablaufdaten, Mindestbestand, Notizen
+- Übersicht und Kennzeichnung für bald ablaufende und abgelaufene Lebensmittel
+- Erstellen, Bearbeiten, Löschen, Suche, Filter
+- Button **Auf Einkaufsliste setzen**: legt das Produkt im vorhandenen Shopping-Backend an, standardmässig bei Migros; vermeidet exakte offene Dubletten gleichen Namens und Ladens
+- Login mit vorhandenen MOBUWI-Benutzern; erzwungener Passwortwechsel wird im Shopping erledigt
 
-## Wichtige Sicherheitsmassnahmen
-1. Zuerst einen funktionierenden Git-Commit/Branch sichern.
-2. Datenbank sichern, z.B. im Repository-Root nach `npx wrangler login`:
+## Noch nicht enthalten
+- Barcode-Kamera-Scanner, automatische Rezepte, Push-Nachrichten, automatisch erkannte Produktbilder und Händlerpreise. Diese sind für spätere Versionen vorgesehen.
+- Automatisches Zurückbuchen von Einkäufen aus Shopping ins Inventar.
+
+## Installation
+1. Vorher einen funktionierenden Git-Stand sichern.
+2. ZIP entpacken, den **Inhalt** des Ordners `MOBUWI-Food` in den Root deines bestehenden Repositories kopieren.
+3. PowerShell im Repository-Root öffnen und ausführen:
 
 ```powershell
+python apply_food.py
+```
+
+4. D1-Datenbank **vor der Migration sichern**:
+
+```powershell
+npx wrangler login
 npx wrangler d1 export mobuwi-db --remote --output mobuwi-backup.sql
 ```
 
-   Backup-Datei nicht auf GitHub hochladen, da sie Benutzerdaten enthält.
-3. Das Skript schreibt `.bak`-Kopien von `worker/index.js` und `apps/shopping/src/main.jsx`. `.bak`-Dateien nicht auf GitHub hochladen.
-
-## Installation
-1. ZIP entpacken, den gesamten Inhalt des Ordners `MOBUWI-Shopping-v3` in den **Root** deines lokalen Repositories kopieren.
-2. PowerShell im Repository-Root öffnen:
+   Backup-Datei niemals ins GitHub-Repository hochladen. Sie enthält möglicherweise persönliche Daten.
+5. Tabellen anlegen:
 
 ```powershell
-python apply_shopping_v3.py
+npx wrangler d1 execute mobuwi-db --remote --file=./migrations/0004_food.sql
 ```
 
-   Bei fehlendem Python: `py apply_shopping_v3.py`.
-   Das Skript prüft die erwarteten Code-Stellen und bricht bei Abweichungen ab.
-3. **Datenbankmigration vor Deployment ausführen:**
-
-```powershell
-npx wrangler d1 execute mobuwi-db --remote --file=./migrations/0003_shopping_v3.sql
-```
-
-4. Code lokal prüfen:
+6. Syntax und Build prüfen:
 
 ```powershell
 node --check worker/index.js
+node --check scripts/build-all.mjs
 npm run build
 ```
 
-5. Erst nach erfolgreichem Build die geänderten Dateien committen und deployen:
+   Prüfe, ob `dist/hub`, `dist/shopping` und `dist/food` vorhanden sind.
+7. Erst dann deployen:
 
 ```powershell
 npx wrangler deploy
 ```
 
-6. Shopping im Browser testen, idealerweise zuerst mit einem Testprodukt und einem zweiten Benutzerkonto.
+8. Im Cloudflare-Dashboard unter dem **bestehenden** Worker `mobuwi-family-hub` → **Settings → Domains & Routes** die Custom Domain `food.mobuwi.party` hinzufügen. DNS sollte von Cloudflare angelegt werden, wenn die Zone dort verwaltet wird.
+9. `food.mobuwi.party` aufrufen und mit bestehendem Benutzerkonto anmelden.
 
-## Bekannte Grenzen
-- Noch keine automatische Händler-Produktdatenanbindung, daher keine verifizierten Live-Preise oder automatischen Produktbilder.
-- Noch keine Smartphone-Push-Benachrichtigungen. Für Push sind Service Worker, Abonnements und VAPID nötig.
-- Produktpreis-Historie wird bei jedem Speichern eines Artikels mit Preis ergänzt, auch wenn sich der Preis nicht geändert hat. Monatsstatistik zählt also **Preisaufzeichnungen**, nicht Einkäufe.
-- Für einen echten Preisvergleich müssen Produkte hinsichtlich Marke, Packungsgrösse und Einheit identisch sein. Die aktuelle Suche vergleicht nur gleich/ähnlich benannte Artikel; bitte selbst prüfen.
-- Das Paket wurde nicht in deinem Cloudflare-Account ausgeführt und ist nicht live getestet.
+## Hinweise
+- Das Installationsskript ändert nur `worker/index.js` und `scripts/build-all.mjs` und legt davon `.bak`-Kopien an. Diese Backup-Dateien nicht committen.
+- Vorhandene Shopping- und Hub-Dateien bleiben unverändert.
+- `0004_food.sql` fügt nur eine neue Tabelle mit Indizes hinzu.
+- Die neue Anwendung wurde syntaktisch vorbereitet, aber noch nicht in deinem Cloudflare-Konto getestet.
+- Wenn das Skript wegen abweichendem Worker-Code abbricht, **nicht blind manuell ersetzen**.
