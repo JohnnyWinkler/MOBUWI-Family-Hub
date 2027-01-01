@@ -7,5 +7,11 @@
     "directory": "./dist",
     "binding": "ASSETS",
     "run_worker_first": true
+  "d1_databases": [
+  {
+    "binding": "DB",
+    "database_name": "mobuwi-db",
+    "database_id": "d6b67e75-647e-4c48-989b-fa3e5184329e"
   }
+] 
 }
