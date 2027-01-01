@@ -1,106 +1,95 @@
-# MOBUWI Shopping: Benutzerlogin und gemeinsame D1-Liste
+# MOBUWI Family Hub – Benutzerverwaltung v2
 
-**Erweiterung des BESTEHENDEN Repositories `MOBUWI-Family-Hub` und des EINEN Workers `mobuwi-family-hub`.**
+Erweiterung für dein **bestehendes** GitHub-Repository `MOBUWI-Family-Hub` und **denselben** Cloudflare Worker `mobuwi-family-hub`. Kein zweiter Worker.
 
 ## Funktionen
+- Übersichtliche Benutzerliste mit Suche, Rollen- und Kontostatus
+- Benutzer hinzufügen, umbenennen, sperren/entsperren, löschen
+- Admin kann ein temporäres Passwort vergeben; aktive Sitzungen werden dabei ungültig
+- Neue Benutzer müssen beim ersten Login ihr Passwort ändern
+- Eigene Profilbilder (JPG, PNG, WebP bis 2 MB) werden privat in Cloudflare R2 gespeichert
+- Persönliches Profil mit Anzeigename, Emoji, Bild und optionalem Passwortwechsel
+- Bestehende D1-Einkaufslisten und Family-Hub-Routing bleiben erhalten
 
-- Anmeldung mit persönlichen Benutzernamen und Passwörtern
-- Administrator erstellt weitere Bewohner-Konten
-- Anzeigename und Emoji-Avatar pro Profil (noch kein Foto-Upload)
-- Eine zentrale Einkaufsliste in Cloudflare D1
-- Automatisches Aktualisieren ca. alle 5 Sekunden und manuelle Aktualisierung
-- Shop-Zuordnung, Produktbilder-URL, Preise, Mengen, Bearbeiten, Abhaken, Löschen
-- HttpOnly/Secure/SameSite-Cookie, PBKDF2-Passworthashes, serverseitige Authentifizierung, Login-Drosselung
+## 1. Vorher sichern
 
-**Hinweis:** Die Family-Hub-Startseite `mobuwi.party` bleibt öffentlich. Die **Shopping-Daten und Shopping-API** sind nur nach Anmeldung zugänglich. Kein echter Profilbild-Upload, nur Emoji-Avatar. Bestehende Browser-localStorage-Einkaufslisten werden nicht automatisch migriert. Vor dem Wechsel unbedingt die bisherige Liste exportieren oder sichern. Die Datenbank ist nach der Einrichtung zunächst leer.
+Repository committen oder lokal sichern. D1-Datenbank vor Schemaänderungen sichern. **Keine bestehende D1-Datenbank löschen.**
 
-## Schritt 1: Dateien aktualisieren
-
-Kopiere diese drei Pfade in das Root deines bestehenden GitHub-Repositories:
-
-- `worker/index.js` **ersetzen**
-- `apps/shopping/src/main.jsx` **ersetzen**
-- `apps/shopping/src/secure.css` **hinzufügen**
-- `migrations/0001_init.sql` **hinzufügen**
-
-`apps/shopping/src/style.css`, `package.json`, `scripts/build-all.mjs` und die übrigen Hub-Dateien bleiben erhalten.
-
-## Schritt 2: D1-Datenbank anlegen
-
-In einem Terminal mit Wrangler-Anmeldung:
+## 2. Cloudflare R2 erstellen
 
 ```bash
-npx wrangler login
-npx wrangler d1 create mobuwi-db
+npx wrangler r2 bucket create mobuwi-avatars
 ```
 
-Kopiere die ausgegebene `database_id`.
-
-## Schritt 3: D1-Binding in die bestehende `wrangler.jsonc` einfügen
-
-Ergänze im Root **auf oberster JSON-Ebene** (neben `name`, `main` und `assets`):
+In der **bestehenden** `wrangler.jsonc` auf oberster Ebene ergänzen (bestehende `assets`, `main`, `d1_databases`, `name` behalten):
 
 ```json
-"d1_databases": [
-  {
-    "binding": "DB",
-    "database_name": "mobuwi-db",
-    "database_id": "DEINE_ECHTE_DATABASE_ID"
-  }
+"r2_buckets": [
+  { "binding": "AVATARS", "bucket_name": "mobuwi-avatars" }
 ]
 ```
 
-**Nicht** den vorhandenen Worker-Namen, `main`, `assets`, `run_worker_first` oder das Build-Script entfernen. Vorherige Kommas in JSON beachten.
+Kommas zwischen JSON-Feldern beachten. **Bucket nicht öffentlich machen.** Profilbilder werden nur nach Anmeldung über den Worker ausgeliefert.
 
-## Schritt 4: Tabellen anlegen
+## 3. Bestehende D1-Datenbank erweitern
 
-Im Repository-Root:
+Diese Datei in das Repository-Root kopieren: `migrations/0002_user_management.sql`.
 
-```bash
-npx wrangler d1 execute mobuwi-db --remote --file=./migrations/0001_init.sql
-```
-
-Dieser Schritt muss vor der Nutzung der Login-Seite erfolgen.
-
-## Schritt 5: Einmaliges Bootstrap Secret
-
-Erstelle ein **zufälliges Secret mit mindestens 24 Zeichen** und speichere es in Cloudflare unter **Worker → Settings → Variables and Secrets** als Secret mit dem exakten Namen:
-
-`BOOTSTRAP_SECRET`
-
-Alternativ per Wrangler:
+Dann **einmalig** ausführen:
 
 ```bash
-npx wrangler secret put BOOTSTRAP_SECRET
+npx wrangler d1 execute mobuwi-db --remote --file=./migrations/0002_user_management.sql
 ```
 
-Kein Secret und keine Passwörter ins GitHub-Repository schreiben!
+Nicht mehrfach ausführen: SQLite `ALTER TABLE ADD COLUMN` meldet sonst doppelte Spalten.
 
-## Schritt 6: Deployment
+## 4. Code aktualisieren
 
-In Cloudflare Workers Builds beim bestehenden Worker:
+Den Inhalt dieses Pakets lokal bereitstellen. Im Terminal in das **Root** deines bestehenden Repositories wechseln und den Pfad zum Patch-Skript verwenden:
 
-- Repository: `MOBUWI-Family-Hub`
-- Worker-Name: `mobuwi-family-hub`
-- Build: `npm run build`
-- Deploy: `npx wrangler deploy`
-- Domains: `mobuwi.party` und `shopping.mobuwi.party` am **gleichen Worker**
+```bash
+python /PFAD/ZUM/MOBUWI-User-Management-Update/apply_update.py
+```
 
-Nach dem Push muss der Build erfolgreich sein und die D1-Bindung im Worker sichtbar sein.
+Das Skript erwartet die vorher erstellte Login-D1-Version und sichert die beiden geänderten Dateien als `*.before-user-management`. Es ergänzt:
 
-## Schritt 7: Administrator einrichten
+- `worker/index.js`
+- `apps/shopping/src/main.jsx`
+- `apps/shopping/src/Management.jsx`
+- `apps/shopping/src/management.css`
+- `migrations/0002_user_management.sql`
 
-Öffne `https://shopping.mobuwi.party` → **Erste Einrichtung**. Gib deinen gewünschten Benutzernamen, Anzeigenamen, ein Passwort mit mindestens 12 Zeichen und das Bootstrap Secret ein. Danach anmelden.
+Alternativ das Paket in das Repository-Root kopieren und ausführen:
 
-Unter dem Benutzer-Icon oben rechts → **Bewohner verwalten** kannst du weitere Benutzer erstellen. Nur der erste Benutzer hat die Admin-Rolle.
+```bash
+python MOBUWI-User-Management-Update/apply_update.py
+```
 
-Nach erfolgreicher Einrichtung kannst du `BOOTSTRAP_SECRET` aus Cloudflare entfernen. Die Einrichtung ist nach dem ersten Benutzer ohnehin serverseitig gesperrt.
+**Achtung:** Den Patch nicht zweimal ausführen. Bei abweichendem Code bricht er ohne Änderungen ab.
 
-## Wichtige Grenzen
+## 5. Testen und deployen
 
-- Die automatische Synchronisierung erfolgt per Polling etwa alle 5 Sekunden, nicht per WebSocket.
-- Gleichzeitige Änderungen am selben Produkt: die letzte gespeicherte Änderung gewinnt.
-- Es gibt noch keine Self-Service-Passwortzurücksetzung, keine Passwortänderung und keinen Foto-Upload.
-- Bestehende Browserdaten werden nicht automatisch in D1 übernommen.
-- Die Anmeldung schützt die Daten über API-Checks. Die öffentliche JavaScript-App selbst wird ausgeliefert, zeigt ohne gültige Session aber nur den Login.
-- Die aktuelle Lösung ist für eine kleine private Hausgemeinschaft gedacht. Vor breiter öffentlicher Nutzung sollten Sicherheitsprüfungen, Account-Recovery, Audit-Logs und automatisierte Tests ergänzt werden.
+```bash
+npm install
+npm run build
+npx wrangler deploy
+```
+
+Oder Änderungen committen und über GitHub/Cloudflare Workers Builds deployen. Der Worker-Name bleibt `mobuwi-family-hub`. Beide Domains bleiben am selben Worker.
+
+**Empfohlene Tests:**
+1. Als Admin einloggen, Benutzerliste öffnen.
+2. Neuen Testbenutzer mit temporärem Passwort anlegen.
+3. Testbenutzer auf anderem Gerät anmelden, Passwortwechsel erzwingen.
+4. Mit neuem Passwort anmelden, altes Passwort muss abgewiesen werden.
+5. JPG-Profilbild hochladen, auf anderem Gerät anzeigen.
+6. Admin-Reset, Sperren/Entsperren und Löschung mit Testkonto prüfen.
+7. Einkaufslisten-Synchronisation und Family-Hub-Startseite prüfen.
+
+## Grenzen
+
+- Der Passwort-Reset ist ein **Admin-Reset mit temporärem Passwort**, kein E-Mail-Reset.
+- Admin muss das temporäre Passwort auf sicherem Weg übermitteln.
+- R2-Uploads werden serverseitig auf Dateityp und 2 MB geprüft; für höhere Sicherheitsanforderungen sollten Bilder zusätzlich dekodiert und neu encodiert sowie die Authentifizierung professionell geprüft werden.
+- Die Anwendung verwendet weiterhin PBKDF2 mit dem im bestehenden Worker eingestellten, funktionierenden Iterationswert (100'000). Nicht wieder auf 210'000 ändern.
+- Keine Produktionsfreigabe ohne Test der echten Cloudflare-Laufzeit und der Datenbankmigration.

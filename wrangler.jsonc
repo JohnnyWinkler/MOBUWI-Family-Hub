@@ -1,18 +1,25 @@
 {
-  "$schema": "./node_modules/wrangler/config-schema.json",
-  "name": "mobuwi-family-hub",
-  "main": "worker/index.js",
-  "compatibility_date": "2026-12-31",
-  "assets": {
-    "directory": "./dist",
-    "binding": "ASSETS",
-    "run_worker_first": true
-  },
-  "d1_databases": [
-    {
-      "binding": "DB",
-      "database_name": "mobuwi-db",
-      "database_id": "d6b67e75-647e-4c48-989b-fa3e5184329e"
-    }
-  ]
+	"$schema": "./node_modules/wrangler/config-schema.json",
+	"name": "mobuwi-family-hub",
+	"main": "worker/index.js",
+	"compatibility_date": "2026-12-31",
+	"assets": {
+		"directory": "./dist",
+		"binding": "ASSETS",
+		"run_worker_first": true
+	},
+	"d1_databases": [
+		{
+			"binding": "DB",
+			"database_name": "mobuwi-db",
+			"database_id": "d6b67e75-647e-4c48-989b-fa3e5184329e"
+		}
+	],
+	"r2_buckets": [
+		{
+			"bucket_name": "mobuwi-avatars",
+			"binding": "mobuwi_avatars",
+			"remote": true
+		}
+	]
 }
