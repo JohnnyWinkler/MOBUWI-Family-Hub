@@ -10,7 +10,7 @@ if not worker.exists() or not frontend.exists():
     sys.exit('FEHLER: Bitte im Root von MOBUWI-Family-Hub ausfuehren (worker/index.js und apps/shopping/src/main.jsx erforderlich).')
 w=worker.read_text();f=frontend.read_text()
 if 'MOBUWI_USER_MGMT_V2' in w: sys.exit('Update ist bereits installiert.')
-checks=[('backend session', 'const user=await session(req,db);if(!user)return fail(\'Bitte anmelden\',401);' in w),('backend publicUser', 'const publicUser=u=>' in w),('backend login', "if(!user||hashed!==user.password_hash)" in w),('frontend users modal', '{usersModal&&' in f),('frontend profile modal', '{profileModal&&' in f),('frontend end', "createRoot(document.getElementById('root'))" in f)]
+checks=[('backend session', 'const user=await session(req,db);if(!user)return fail(\'Bitte anmelden\',401);' in w),('backend publicUser', 'const publicUser=u=>' in w),('backend login', "if(!user||hashed!==user.password_hash)" in w),('frontend users modal', '{usersModal&&' in f),('frontend profile modal', '{profileModal&&' in f),('frontend end', "createRoot(document.getElementById('root'))" in f),('dashboard anchor', 'return <div className="app"><div className="container"><header>' in f),('frontend avatar', '<span className="avatar">{user.avatar}</span>' in f),('backend JSON check', "if(!req.headers.get('content-type')?.startsWith('application/json'))return fail('JSON erforderlich',415)" in w)]
 failed=[name for name,ok in checks if not ok]
 if failed:sys.exit('FEHLER: Version weicht vom erwarteten Stand ab: '+', '.join(failed)+'; keine Dateien geaendert.')
 # Backups

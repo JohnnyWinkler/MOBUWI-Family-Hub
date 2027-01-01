@@ -16,10 +16,9 @@
 		}
 	],
 	"r2_buckets": [
-		{
-			"bucket_name": "mobuwi-avatars",
-			"binding": "mobuwi_avatars",
-			"remote": true
-		}
+  		{
+    "binding": "AVATARS",
+    "bucket_name": "mobuwi-avatars"
+  		}
 	]
 }
